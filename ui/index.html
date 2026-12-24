@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>选价 · AI 采购助手</title>
+    <link rel="icon" href="logo.svg" />
+    <link rel="stylesheet" href="ui.css" />
+    <script defer src="compare.js"></script>
+    <script defer src="cost.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar wrap">
+        <div class="brand">
+          <img src="logo.svg" alt="" />选价 <small>采购助手</small>
+        </div>
+        <nav>
+          <button data-tab="shop">商品比价</button
+          ><button data-tab="bom" class="on">硬件 BOM</button
+          ><button data-tab="account">平台账号</button>
+        </nav>
+        <div class="connection" id="connection">正在检测 Codex</div>
+        <button class="icon" id="help" title="使用说明" aria-label="使用说明">
+          ?
+        </button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="alert" hidden></div>
+      <div class="job" id="job" hidden>
+        <i class="spin"></i>
+        <div>
+          <strong id="progress">正在查询</strong>
+          <div id="first"></div>
+        </div>
+        <b id="elapsed"></b><button id="cancel">停止</button>
+      </div>
+      <section class="tab" id="bom">
+        <div class="hero">
+          <svg
+            class="circuit"
+            viewBox="0 0 400 196"
+            fill="none"
+            aria-hidden="true"
+          >
+            <g stroke="#89d9a1" opacity=".46" stroke-width="1.25">
+              <path
+                d="M0 20h130l39 39h43M10 33h104l40 40h56M55 167h64l43-43h48M81 187h60l48-48h27M90 95h120M233 50V0m17 50V0m17 50V22l22-22m-56 145v51m17-51v51m17-51v25l25 26M290 60h32l40-40h38m-100 55h37l27-27h36m-100 46h100m-100 29h26l39 39h35m-108-24h21l52 52h35"
+              />
+              <g fill="#d8ffa1">
+                <circle cx="81" cy="187" r="3" />
+                <circle cx="55" cy="167" r="3" />
+                <circle cx="90" cy="95" r="3" />
+                <circle cx="346" cy="36" r="3" />
+                <circle cx="348" cy="145" r="3" />
+                <circle cx="167" cy="59" r="3" />
+              </g>
+            </g>
+            <g transform="translate(196 40)">
+              <rect
+                width="110"
+                height="110"
+                rx="16"
+                fill="#126153"
+                stroke="#6cad87"
+              />
+              <rect
+                x="9"
+                y="9"
+                width="92"
+                height="92"
+                rx="10"
+                stroke="#72c59c"
+                stroke-dasharray="5 4"
+              />
+              <circle cx="25" cy="25" r="4" fill="#d1f796" />
+              <path
+                d="M34 57l15 14 29-33"
+                stroke="#d2fb93"
+                stroke-width="7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </g>
+          </svg>
+          <div class="hero-in">
+            <h1>从项目找到每一颗元件</h1>
+            <p>读入物料清单，核对型号和封装，再按起购量与运费比较整单成本。</p>
+            <div class="search">
+              <span class="magnify"></span
+              ><input
+                id="project"
+                placeholder="搜索开源项目，或粘贴立创开源硬件工程链接"
+                aria-label="搜索开源项目"
+              /><button id="find">查找项目</button>
+            </div>
+            <div class="under">
+              <button id="filebtn">↑ 导入 BOM</button
+              ><span>CSV / XLSX / TSV</span><button id="paste">粘贴表格</button
+              ><button id="sample" hidden>打开实测样例</button
+              ><input
+                type="file"
+                hidden
+                id="file"
+                accept=".xlsx,.csv,.tsv,.txt"
+              />
+            </div>
+          </div>
+        </div>
+        <div id="projects"></div>
+        <div id="bomBody"></div>
+      </section>
+      <section class="tab" id="shop" hidden>
+        <div class="hero general">
+          <div class="hero-in">
+            <h1>这次想买什么？</h1>
+            <p>告诉我用途、预算和在意的细节，我会核对同款报价、评价和材料。</p>
+            <div class="search">
+              <span class="magnify"></span
+              ><input
+                id="query"
+                placeholder="例如 罗技 M185 无线鼠标，或完整商品链接"
+                aria-label="查找商品"
+                maxlength="160"
+              /><button id="go">AI 搜索比价</button>
+            </div>
+            <div class="formline">
+              <input
+                id="need"
+                placeholder="用途、规格、材质、成分或偏好"
+                maxlength="170"
+              /><input
+                type="number"
+                min="0"
+                step="0.01"
+                id="budget"
+                placeholder="预算上限 ¥"
+              /><label><input type="checkbox" id="deep" /> 深度核实</label>
+            </div>
+          </div>
+        </div>
+        <div class="box pad">
+          <div class="flex">
+            <h3>比价平台</h3>
+            <button class="link" id="selectAll">全选</button
+            ><button class="ghost right" id="scan" hidden>读取授权平台</button>
+          </div>
+          <div class="chips" id="sites"></div>
+        </div>
+        <div class="flex rowtitle">
+          <h2>候选商品</h2>
+          <select id="sort">
+            <option value="value">综合推荐</option>
+            <option value="total">总价优先</option>
+            <option value="unit">单位价优先</option>
+          </select>
+          <button class="link" id="refresh">重新查价</button
+          ><button class="ghost right" id="manual">＋ 录入报价</button>
+        </div>
+        <div id="results"></div>
+      </section>
+      <section class="tab" id="account" hidden>
+        <div class="flex rowtitle">
+          <h1>平台账号</h1>
+          <span class="badge">仅本机</span>
+        </div>
+        <div class="box pad">
+          <h3>在专用浏览器里登录</h3>
+          <p>
+            首次打开平台后，请在官方页面扫码或登录。浏览器在本机保留会话，过期时平台可能要求重新验证。退出账号也请在平台内完成。
+          </p>
+          <div class="accounts" id="accountList"></div>
+        </div>
+        <div class="box pad">
+          <h3>授权操作</h3>
+          <p>
+            普通买家可使用 AI
+            公开检索、选型、核价与采购清单。平台明确许可的自动操作才可以在此启用。平台登录与自动操作授权相互独立。当前未连接买家
+            API。
+          </p>
+          <details>
+            <summary>管理本次会话的浏览器自动操作权限</summary>
+            <p>
+              只勾选已取得平台对应许可的平台。工具可尝试读取页面、领取明确免费的券和准备单件订单。遇到验证、规格不明、扣款风险或平台改版将停止。退出后清空此授权。
+            </p>
+            <div class="chips" id="permits"></div>
+            <button class="primary" id="permit">应用本次权限</button>
+          </details>
+        </div>
+        <div class="box pad">
+          <h3>Codex 和隐私</h3>
+          <p id="accountInfo"></p>
+          <p>
+            采购助手把检索词、选型要求、商品信息及必要的 BOM 行发送给当前
+            ChatGPT 登录的
+            Codex。项目位号文件、登录态和收货信息不会作为附件上传。请勿粘贴密码、验证码、客户资料或私密项目说明。
+          </p>
+          <button class="ghost" id="quit">退出选价并关闭专用浏览器</button>
+        </div>
+      </section>
+      <footer>
+        选价 · 本机运行
+        <span>价格与活动以对应账号的结算页为准，付款始终由你完成。</span>
+      </footer>
+    </main>
+    <dialog id="modal">
+      <div class="modalbar">
+        <h2 id="mt"></h2>
+        <button id="dismiss" class="icon" aria-label="关闭">×</button>
+      </div>
+      <div id="mb"></div>
+    </dialog>
+    <div id="toast" hidden role="status"></div>
+  </body>
+</html>
