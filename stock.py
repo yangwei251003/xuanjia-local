@@ -4,6 +4,7 @@ import datetime as dt
 import re
 import threading
 import time
+from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlsplit
 
 from catalog import detail, entry, short
@@ -110,6 +111,63 @@ def card(r, mpn, data):
             f"{mpn} · {brand or '厂牌待核'} · {pkg or '封装待核'} · 库存 {stock} · {dt.datetime.now():%m-%d %H:%M}",
             115,
         ),
+    )
+
+
+def component_request(query):
+    """只解析明确的厂牌、料号、封装和件数，跳过套件、模组等模糊需求。"""
+    match = re.fullmatch(
+        r"(WCH|南京沁恒|沁恒|AMS|HRE|TI)\s+([A-Z][A-Z0-9._-]{3,49})\s+"
+        r"([A-Z]{2,10}-\d{1,4})(?:\s+([1-9]\d{0,5})\s*[件个片])?",
+        sku(query),
+    )
+    if not match:
+        return None
+    brand, model, package, quantity = match.groups()
+    if "沁恒" in brand:
+        brand = "WCH"
+    row = dict(id=1, mpn=model, brand=brand, pkg=package, qty=int(quantity or 1))
+    return row if key(row) else None
+
+
+def retail_offer(row, quotes):
+    """单品页只用满足确切数量、起购量、增量及现货要求的同型号报价。"""
+    eligible = []
+    n = row["qty"]
+    for q in quotes:
+        if (
+            q.get("disabled", True)
+            or q["row"] != row["id"]
+            or n < q["min"]
+            or (n - q["min"]) % q["step"]
+            or q["stock"] < n
+        ):
+            continue
+        tier = max(((k, p) for k, p in q["tiers"] if k <= n), default=None)
+        if tier:
+            eligible.append((Decimal(tier[1]), q))
+    if not eligible:
+        return
+    price, quote = min(eligible, key=lambda pair: pair[0])
+    total = int((price * n * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    if not 0 < total <= 100000000:
+        return
+    return dict(
+        site="ic",
+        title=f"{row['brand']} {row['mpn']}",
+        spec=f"{row['pkg']} · {n} 件",
+        url=quote["url"],
+        source=quote["url"],
+        priceSource=quote["url"],
+        kind="page",
+        amount=total,
+        unitPrice=str(price),
+        unit="piece",
+        size=n,
+        proof=f"{quote['remark']} · 单价 ¥{price}，起购 {quote['min']} 件",
+        fit="符合",
+        day=dt.date.today().isoformat(),
+        note="取已读取的同款现货中满足件数的最低标价，未含运费。",
     )
 
 

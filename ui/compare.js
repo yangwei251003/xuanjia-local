@@ -78,17 +78,19 @@
     );
   }
   function rank(items, budget, mode) {
+    // 结算价、含运费的试算和未含运费的标价分组。参考价与条件不明的优惠仅展示。
+    const tier = (o) =>
+      ({ confirmed: 0, estimate: 1, page: 2, public: 2, listed: 2 })[o.kind] ??
+      8;
     const appropriate = items.filter(
       (x) =>
         x.amount > 0 &&
         x.fit === "符合" &&
+        tier(x) < 8 &&
         !x.aged &&
+        (x.kind === "confirmed" || !conditional(x)) &&
         (!budget || x.amount <= budget),
     );
-    const tier = (o) =>
-      (({ confirmed: 0, estimate: 1, page: 2, public: 3, reference: 4 })[
-        o.kind
-      ] ?? 8) + (conditional(o) && o.kind !== "confirmed" ? 1 : 0);
     const bestTier = appropriate.length
       ? Math.min(...appropriate.map(tier))
       : Infinity;
@@ -101,14 +103,9 @@
     const candidates = pool.sort(
       (a, b) => score(a) - score(b) || a.amount - b.amount,
     );
-    const pick =
-      mode === "value"
-        ? candidates.find((x) => x.preferred) || candidates[0]
-        : candidates[0];
-    if (pick && candidates[0] !== pick) {
-      candidates.splice(candidates.indexOf(pick), 1);
-      candidates.unshift(pick);
-    }
+    const pick = candidates[0];
+    const next = candidates.find((x) => x.site !== pick.site);
+    const recommended = candidates.find((x) => x.preferred);
     const sorted = [
       ...candidates,
       ...items
@@ -126,7 +123,11 @@
       sorted,
       normalized,
       count: pool.length,
-      diff: pick && pool.length > 1 ? score(pool[1]) - score(pick) : 0,
+      candidates,
+      recommended,
+      score,
+      next,
+      diff: next ? score(next) - score(pick) : null,
     };
   }
   const api = { cents, amount, per, optimize, rank, conditional };

@@ -20,6 +20,8 @@
 - [AgentMart 的报价解释](https://github.com/tangbut1/AgentMart/blob/440f99bccfbc0db6c530b245153e4cb066ffe03d/agentmart-browser/app/browser/extract.py)和[券的互斥关系](https://github.com/tangbut1/AgentMart/blob/440f99bccfbc0db6c530b245153e4cb066ffe03d/agentmart-browser/app/domain/coupontree.py)体现了公开价格、可用资格、实际抵扣与待确认条件之间的区别。该版本未检出明确开源许可证，独立实现。
 - [PriceLens 的跨平台分组](https://github.com/wuliao00/PriceLens/blob/834b6df1bbe94137c79105dd8bbcc0e2454602a7/desktop/src/main/utils/platform-compare.js)强调相关关键词与精确同款的差别。该仓库声明 MIT。此处另外检查商品域名、链接、型号和价证。
 
-## 后续平台接入
+## 2026 年 12 月 25 日更新
 
-申请时请先向平台询问是否支持个人买家或需要企业资质。优先了解商品搜索与详情、库存、阶梯价、券资格及领取、试算、创建待付款订单、状态查询和取消授权。支付、代扣和免密不在申请目标内。收集非敏感的官方文档地址、应用类型、允许的操作和测试环境即可评估。OAuth 回调、应用密钥、令牌保存和撤销必须按具体平台实现，登录 Cookie 不能充当接口授权。
+日常购物依靠 Codex 搜索工具、公开的商品页信息和平台搜索入口，不对接电商平台商家 API。嘉立创的元器件查询权限可单独评估，本版未接入。商品搜索、账号登录、买家交易授权各自独立。
+
+示例比较[云汉芯城 CH340C](https://www.ickey.cn/detail/1003001425944420/CH340C.html)与[立创商城 C84681](https://item.szlcsc.com/85852.html)的页面记录。对照品牌、型号、封装、最低购买数量和价格档位后，分别使用当时 2.0419 元和 3.33 元的单件标价。示例中的运费由试算输入决定。实际网络查询不沿用示例价格，查不到时显示待核价。

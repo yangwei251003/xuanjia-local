@@ -57,3 +57,47 @@ assert.equal(c.line({ min: 1, step: 1, price: "0.01", stock: 2 }, 3), null);
 console.log(
   "PASS: coupon thresholds and exclusions, package units, evidence tiers, BOM breaks and joint freight",
 );
+
+// 推荐可以比最低价贵；同一平台的其他店铺不是跨平台价差。
+const quote = { site: "ic", amount: 204, fit: "符合", kind: "public" };
+const second = {
+  ...quote,
+  site: "lc",
+  amount: 333,
+  preferred: true,
+  kind: "page",
+};
+const offers = [
+  second,
+  { ...quote, amount: 205 },
+  quote,
+  { ...quote, amount: 1, site: "jd", condition: "会员专享" },
+];
+const decision = p.rank(offers, null, "total");
+assert.equal(decision.pick, quote);
+assert.equal(decision.recommended, second);
+assert.equal(decision.diff, 129);
+assert.equal(decision.count, 3);
+assert.equal(p.rank([quote, { ...quote, site: "lc" }], null, "total").diff, 0);
+assert.equal(
+  p.rank([quote, { ...quote, amount: 300 }], null, "total").diff,
+  null,
+);
+for (const o of [
+  { kind: "reference" },
+  { aged: true },
+  { condition: "新客" },
+  { fit: "排除" },
+  { fit: "待核" },
+]) {
+  assert.equal(p.rank([{ ...quote, ...o }], null, "total").pick, undefined);
+}
+const two = [
+  { ...quote, size: 100, unit: "g" },
+  { ...second, size: 0.2, unit: "kg" },
+];
+assert.equal(p.rank(two, null, "unit").pick.site, "lc");
+assert.equal(p.rank(two, null, "total").pick.site, "ic");
+console.log(
+  "PASS: comparable prices, different stores, recommended vs cheapest, ties, unverified and per-unit prices",
+);

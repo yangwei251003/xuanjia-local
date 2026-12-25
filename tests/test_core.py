@@ -32,6 +32,26 @@ class Core(unittest.TestCase):
             stock.card(row, "CH340C", dict(data, text=text.replace("￥", "$")))
         )
 
+    def test_retail_components(self):
+        self.assertIsNone(stock.component_request("CH340C 模块"))
+        self.assertIsNone(stock.component_request("CH340C SOP-16"))
+        row = stock.component_request("沁恒 CH340C SOP-16 10 件")
+        self.assertEqual(row["qty"], 10)
+        q = dict(
+            row=1,
+            site="ic",
+            url="https://www.ickey.cn/detail/12345678/CH340C.html",
+            disabled=False,
+            min=1,
+            step=1,
+            stock=301,
+            tiers=[[1, "2.0419"], [10, "1.9865"], [5000, "1.9585"]],
+            remark="测试",
+        )
+        self.assertEqual(stock.retail_offer(row, [q])["amount"], 1987)
+        for bad in (dict(disabled=True), dict(stock=9), dict(min=20), dict(step=50)):
+            self.assertIsNone(stock.retail_offer(row, [dict(q, **bad)]))
+
     def test_urls(self):
         for bad in [
             "http://item.jd.com/123456.html",

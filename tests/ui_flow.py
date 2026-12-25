@@ -12,6 +12,21 @@ from playwright.sync_api import sync_playwright
 
 import app
 
+visits = []
+
+
+def record_visit(action, **options):
+    assert action in ("goods", "search")
+    assert not options["submit"] and not options["claim"]
+    if action == "goods":
+        site, _, url = app.detail(options["url"])
+        assert site == options["site"] and url == options["url"] and url
+    visits.append((action, options["site"], options["url"]))
+    return {"message": "ok"}
+
+
+app.browser.call = record_visit
+
 dest = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp())
 server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -46,6 +61,39 @@ with sync_playwright() as pw:
             timeout=24000,
         )
         print("Connected:", page.locator("#connection").inner_text())
+        page.set_viewport_size({"width": 1200, "height": 918})
+        assert page.locator("#shop").is_visible()
+        assert "云汉芯城" in page.locator(".pick").inner_text()
+        assert "¥2.04" in page.locator(".pick").inner_text()
+        assert "¥1.29" in page.locator(".pick").inner_text()
+        snap("new-price")
+        click(".buyNow")
+        page.wait_for_function("()=>!document.querySelector('.buyNow').disabled")
+        assert visits[-1] == (
+            "goods",
+            "ic",
+            "https://www.ickey.cn/detail/1003001425944420/CH340C.html",
+        )
+        page.select_option("#qty", "10")
+        assert "¥20.42" in page.locator(".pick").inner_text()
+        assert "¥27.80" in page.locator(".market").inner_text()
+        page.select_option("#qty", "1")
+        click("#shopFees")
+        fill("#delivery-0", "6")
+        fill("#delivery-1", "0")
+        click("#applyFees")
+        assert "¥3.33" in page.locator(".pick").inner_text()
+        assert "¥4.71" in page.locator(".pick").inner_text()
+        assert "¥8.04" in page.locator(".market").inner_text()
+        snap("freight")
+        click(".buyNow")
+        page.wait_for_function("()=>!document.querySelector('.buyNow').disabled")
+        assert visits[-1] == ("goods", "lc", "https://item.szlcsc.com/85852.html")
+        page.set_viewport_size({"width": 390, "height": 860})
+        snap("mini-shop")
+        assert page.evaluate("()=>document.documentElement.scrollWidth<=innerWidth")
+        page.set_viewport_size({"width": 1440, "height": 1020})
+        click('[data-tab="bom"]')
         snap("home")
         if app.bom.sample():
             assert page.locator("#parts tr").count() == 14
@@ -64,6 +112,7 @@ with sync_playwright() as pw:
             assert "2.022" in page.locator("#mb").inner_text()
             snap("row")
             click("#dismiss")
+            click("#boardMore summary")
             with page.expect_download() as dl:
                 click("#export")
             assert "CH340C" in Path(dl.value.path()).read_text(encoding="utf-8-sig")
@@ -94,6 +143,27 @@ with sync_playwright() as pw:
         click("#dismiss")
         snap("manual-bom")
         click('[data-tab="shop"]')
+        fill("#query", "测试同款")
+        page.evaluate("""()=>{
+            shopResult={sourceCount:2,checked:"测试",items:[
+             {site:"jd",fit:"符合",kind:"public",amount:204,title:"商品甲",url:"https://item.jd.com/123456.html"},
+             {site:"tb",fit:"符合",kind:"unpriced",title:"商品乙",url:"https://item.taobao.com/item.htm?id=123456"}
+            ]};
+            renderShop();
+        }""")
+        assert "暂无跨平台价差" in page.locator(".pick").inner_text()
+        click(".addPrice")
+        assert page.locator("#mKind").input_value() == "listed"
+        fill("#mPrice", "1.80")
+        click("#fit")
+        click("#saveOffer")
+        page.locator("#modal").wait_for(state="hidden")
+        assert "¥0.24" in page.locator(".pick").inner_text()
+        assert "淘宝" in page.locator(".buyNow").inner_text()
+        click("#demo")
+        assert page.locator(".sampleLabel").is_visible()
+        click("#demo")
+        assert "¥0.24" in page.locator(".pick").inner_text()
         fill("#query", "商品比价示例")
         snap("shop")
         for site, price, name in [
@@ -117,6 +187,15 @@ with sync_playwright() as pw:
             click("#saveOffer")
         assert "35.70" in page.locator(".pick").inner_text()
         assert "34.90" in page.locator("#results").inner_text()
+        assert "并列最低" not in page.locator(".pick").inner_text()
+        click("[data-info='0']")
+        click("[data-edit='0']")
+        assert page.locator("#mPrice").input_value() == "49.9"
+        assert "34.90" in page.locator("#preview").inner_text()
+        click("#dismiss")
+        click(".buyNow")
+        page.wait_for_function("()=>!document.querySelector('.buyNow').disabled")
+        assert visits[-1][:2] == ("search", "tb")
         click('[data-tab="account"]')
         assert page.locator(".account").count() == len(app.SITES)
         page.set_viewport_size({"width": 390, "height": 845})

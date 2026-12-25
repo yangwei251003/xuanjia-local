@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -248,16 +249,42 @@ def research(data):
                     )
                 )
         words = re.findall(r"(?i)[a-z]+\d[\w-]*", q, re.ASCII)
-        result = astra.run(
-            q,
-            sites,
-            need,
-            inputs,
-            bool(data.get("deep")),
-            cancel,
-            progress,
-            lambda ev: public_preview(ev, sites, words),
-        )
+        part = stock.component_request(q) if "ic" in sites else None
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            extra = (
+                pool.submit(stock.lookup, [part], [], cancel, progress)
+                if part
+                else None
+            )
+            result = astra.run(
+                q,
+                sites,
+                need,
+                inputs,
+                bool(data.get("deep")),
+                cancel,
+                progress,
+                lambda ev: public_preview(ev, sites, words),
+            )
+            if extra and not cancel.is_set():
+                try:
+                    fresh = stock.retail_offer(part, extra.result())
+                except Exception:
+                    fresh = None
+                if fresh:
+                    # 额外偏好仍需核对；不能仅凭封装推断售后、渠道或应用要求。
+                    if re.sub(r"预算上限 ¥[0-9.]+", "", need).strip():
+                        fresh["fit"] = "待核"
+                    for candidate in result["items"]:
+                        if candidate["url"] == fresh["url"]:
+                            if candidate.get("fit") == "排除":
+                                fresh["fit"] = "排除"
+                            fresh["preferred"] = candidate.get("preferred", False)
+                            break
+                    result["items"] = [fresh] + [
+                        v for v in result["items"] if v["url"] != fresh["url"]
+                    ]
+                    result["extraSource"] = "云汉公开库存"
     if cancel.is_set():
         raise ValueError("已取消查询")
     if len(cache) >= 8:
