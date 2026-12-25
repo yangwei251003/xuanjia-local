@@ -19,10 +19,12 @@ from pathlib import Path
 import astra
 import bom
 import hub
+import jlc
 import stock
 from catalog import SITES, detail, money, short
 from shop import DATA, Browser
 
+jlc.restore()
 BASE = Path(__file__).resolve().parent
 STATIC = {
     "/": "index.html",
@@ -103,6 +105,18 @@ def validate_doc(data):
     return clean
 
 
+def hardware_prices(rows, audit, sites, update):
+    values = []
+    if "lc" in sites and jlc.enabled():
+        values.extend(jlc.batch(rows, cancel, update))
+    if "ic" in sites and not cancel.is_set():
+        try:
+            values.extend(stock.lookup(rows, audit, cancel, update))
+        except Exception:
+            pass
+    return values
+
+
 def research(data):
     mode = data.get("mode")
     sites = [s for s in SITES if s in data.get("sites", [])]
@@ -129,7 +143,7 @@ def research(data):
             )
             for x in data.get("lines", [])
         ]
-        quotes = stock.lookup(validate_doc(data), audit, cancel, progress)
+        quotes = hardware_prices(validate_doc(data), audit, sites, progress)
         return dict(autoQuotes=quotes)
     if mode == "bom":
         started = time.monotonic()
@@ -176,11 +190,8 @@ def research(data):
             def update(msg):
                 progress(f"第 {start + 1}–{start + len(part)} 行 · " + msg)
 
-            if "ic" in sites:
-                try:
-                    fresh = stock.lookup(part, [], cancel, update)
-                except Exception:
-                    fresh = []
+            if "ic" in sites or "lc" in sites:
+                fresh = hardware_prices(part, [], sites, update)
                 result["autoQuotes"] += fresh
                 for x in fresh:
                     if not x["disabled"]:
@@ -189,7 +200,7 @@ def research(data):
                             for o in subset
                             if o["url"] != x["url"] or o["row"] != x["row"]
                         ]
-                        subset.append({**x, "site": "云汉芯城"})
+                        subset.append({**x, "site": SITES[x["site"]][0]})
                 with lock:
                     state["prices"] = [dict(o) for o in result["autoQuotes"]]
             if cancel.is_set():
@@ -249,11 +260,16 @@ def research(data):
                     )
                 )
         words = re.findall(r"(?i)[a-z]+\d[\w-]*", q, re.ASCII)
-        part = stock.component_request(q) if "ic" in sites else None
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        part = stock.component_request(q)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            official = (
+                pool.submit(jlc.single, q, part)
+                if "lc" in sites and jlc.enabled()
+                else None
+            )
             extra = (
                 pool.submit(stock.lookup, [part], [], cancel, progress)
-                if part
+                if part and "ic" in sites
                 else None
             )
             result = astra.run(
@@ -266,25 +282,33 @@ def research(data):
                 progress,
                 lambda ev: public_preview(ev, sites, words),
             )
-            if extra and not cancel.is_set():
+            sources = []
+            for site, task in (("lc", official), ("ic", extra)):
+                if not task or cancel.is_set():
+                    continue
                 try:
-                    fresh = stock.retail_offer(part, extra.result())
+                    fresh = (
+                        task.result()
+                        if site == "lc"
+                        else stock.retail_offer(part, task.result())
+                    )
                 except Exception:
-                    fresh = None
-                if fresh:
-                    # 额外偏好仍需核对；不能仅凭封装推断售后、渠道或应用要求。
-                    if re.sub(r"预算上限 ¥[0-9.]+", "", need).strip():
-                        fresh["fit"] = "待核"
-                    for candidate in result["items"]:
-                        if candidate["url"] == fresh["url"]:
-                            if candidate.get("fit") == "排除":
-                                fresh["fit"] = "排除"
-                            fresh["preferred"] = candidate.get("preferred", False)
-                            break
-                    result["items"] = [fresh] + [
-                        v for v in result["items"] if v["url"] != fresh["url"]
-                    ]
-                    result["extraSource"] = "云汉公开库存"
+                    continue
+                if not fresh:
+                    continue
+                if re.sub(r"预算上限 ¥[0-9.]+", "", need).strip():
+                    fresh["fit"] = "待核"
+                for candidate in result["items"]:
+                    if candidate["url"] == fresh["url"]:
+                        if candidate.get("fit") == "排除":
+                            fresh["fit"] = "排除"
+                        fresh["preferred"] = candidate.get("preferred", False)
+                        break
+                result["items"] = [fresh] + [
+                    v for v in result["items"] if v["url"] != fresh["url"]
+                ]
+                sources.append("嘉立创 API" if site == "lc" else "云汉公开库存")
+            result["extraSource"] = "、".join(sources)
     if cancel.is_set():
         raise ValueError("已取消查询")
     if len(cache) >= 8:
@@ -308,6 +332,56 @@ def job(data):
             state.update(status="error", message=msg)
 
 
+def saved_selection():
+    path = DATA / "selection.json"
+    if not path.is_file() or path.stat().st_size > 100000:
+        return None
+    try:
+        r = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(r, dict) or not r.get("items"):
+            return None
+        # 只读本机的选购记录。所有金额固定为参考价，商品链接必须匹配对应平台。
+        items = []
+        for raw in r["items"][:12]:
+            site, _, url = detail(raw.get("url"))
+            if not url or site != raw.get("site") or site not in SITES:
+                continue
+            item = {
+                k: short(raw.get(k), 160)
+                for k in ("title", "spec", "note", "day", "condition")
+            }
+            item.update(
+                site=site,
+                url=url,
+                amount=money(raw.get("price")),
+                source=raw.get("source") if isinstance(raw.get("source"), str) else "",
+                fit="待核",
+                kind="reference",
+                preferred=bool(raw.get("preferred")),
+            )
+            items.append(item)
+        if not items:
+            return None
+        return dict(
+            title=short(r.get("title"), 85),
+            checked=short(r.get("checked"), 30),
+            items=items,
+            advice=short(r.get("advice"), 220),
+            limits=short(r.get("limits"), 230),
+            saved=True,
+            findings=[
+                dict(
+                    topic=short(f.get("topic"), 18),
+                    text=short(f.get("text"), 200),
+                    source=short(f.get("source"), 320),
+                )
+                for f in r.get("findings", [])[:7]
+            ],
+        )
+    except (ValueError, OSError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def action(data):
     global last_seen, closing, cancel
     last_seen = time.monotonic()
@@ -326,10 +400,28 @@ def action(data):
         return dict(
             sites={k: dict(name=v[0], cart=bool(v[3])) for k, v in SITES.items()},
             model=astra.MODEL,
+            jlc=jlc.status(),
+            selection=saved_selection(),
+            showSelection="--selection" in sys.argv,
             error=error,
             sample=sample,
             permits=sorted(browser.permits),
         )
+    if op == "smtInfo":
+        return jlc.smt(short(data.get("code"), 20).upper())
+    if op == "jlcVerify":
+        try:
+            res = jlc.verify()
+            cache.clear()
+            return res
+        except jlc.JlcError:
+            return jlc.status()
+    if op == "jlcSave":
+        value = jlc.save(data.get("credentials"))
+        cache.clear()
+        return value
+    if op == "jlcStatus":
+        return jlc.status()
     if op == "status":
         with lock:
             return copy.deepcopy(state)

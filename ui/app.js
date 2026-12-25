@@ -236,6 +236,10 @@ async function poll() {
       return;
     }
     const res = d.result || d.partial;
+    if (currentJlc.bound)
+      api("jlcStatus")
+        .then(jlcState)
+        .catch(() => {});
     $("alert").hidden = !d.message;
     if (d.message) $("alert").textContent = d.message + "，保留已完成的分组。";
     if (type === "bom" || type === "stock") {
@@ -266,9 +270,20 @@ on("cancel", async () => {
   $("progress").textContent = "正在停止本次查询";
 });
 function mergeQuotes(rows) {
-  const affected = new Set(rows.map((q) => q.row));
+  const affected = new Set(rows.map((q) => q.site + "#" + q.row));
+  if (board.sample)
+    board.quotes = board.quotes.filter(
+      (q) =>
+        !rows.some(
+          (x) =>
+            x.row === q.row &&
+            x.url === q.url &&
+            x.site === q.site &&
+            !x.disabled,
+        ),
+    );
   board.quotes = board.quotes.filter(
-    (q) => !(q.automatic && affected.has(q.row)),
+    (q) => !(q.automatic && affected.has(q.site + "#" + q.row)),
   );
   for (const q of rows)
     if (
@@ -397,7 +412,7 @@ function renderBoard() {
     start({
       mode: "stock",
       refresh: true,
-      sites: ["ic"],
+      sites: ["lc", "ic"],
       rows: board.rows,
       lines: ai?.lines || [],
     }),
@@ -467,7 +482,7 @@ function rowDialog(id) {
     .picks.find((x) => x.row === id);
   modal(
     "物料 " + id + " · " + (r.name || r.mpn),
-    `<div class="flex">${badge(verdict(r))}<strong>${e(a?.choice || r.mpn || r.code || r.name)}</strong></div>
+    `<div class="flex">${badge(verdict(r))}${currentJlc.bound && /^C[0-9]{2,12}$/i.test(r.code) ? `<button class="link" id="rowSmt">查 SMT 阶梯价</button>` : ""}<strong>${e(a?.choice || r.mpn || r.code || r.name)}</strong></div>
  <div class="sub">${e([r.brand, r.code, r.refs, r.pkg, "需要 " + r.qty * multiple + " 件"].filter(Boolean).join(" · "))}</div>
  ${r.flags.length ? `<div class="tip">${e(r.flags.join(" · "))}</div>` : ""}
  ${selected ? `<div class="panel flex"><strong>整单方案 · ${e(label(selected.site))}　${amount(selected.subtotal)}</strong><span>${selected.count} 件，单行未含运费</span>${selected.url ? '<button class="primary right" id="buyLine">去购买 ↗</button>' : ""}</div>` : ""}
@@ -497,6 +512,7 @@ function rowDialog(id) {
  }
  <div id="newQuote"></div>`,
   );
+  on("rowSmt", () => readSmt(r.code));
   on("buyLine", () => openShop(selected.site, "goods", { url: selected.url }));
   bind("[data-search]", async (el) => {
     const site = el.dataset.search;
@@ -724,6 +740,121 @@ function saveCSV(rows, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+let currentJlc = {},
+  selection;
+function jlcState(s) {
+  currentJlc = s || {};
+  $("bound").textContent = s?.bound ? "已绑定 · 本机加密" : "未绑定";
+  $("jlcReplace").textContent = s?.bound ? "更换密钥" : "绑定应用";
+  $("smtState").textContent = s?.smt || "查询型号、封装、库存及阶梯价";
+  $("jlcState").textContent = s?.message || "尚未配置";
+  $("jlcState").classList.toggle("hold", !!s?.blocked);
+  $("checkSmt").disabled = $("jlcVerify").disabled = !s?.bound;
+}
+on("jlcReplace", () => {
+  modal(
+    "绑定嘉立创应用",
+    `<p>请在本机填写同一应用的三项信息。保存后覆盖旧绑定，密钥由当前 Windows 用户加密保管，不会提交给 AI。</p>
+ <div class="fields"><label class="wide">应用 ID<input id="appIdField" type="text" inputmode="numeric" autocomplete="off" maxlength="24"></label>
+ <label class="wide">AccessKey<input id="accessField" type="password" autocomplete="new-password" maxlength="32"></label>
+ <label class="wide">SecretKey<input id="secretField" type="password" autocomplete="new-password" maxlength="32"></label></div>
+ <div class="flex actions"><button id="jlcBind" class="primary">加密保存到本机</button></div>`,
+  );
+  on("jlcBind", async () => {
+    const credentials = {
+      appId: $("appIdField").value.trim(),
+      accessKey: $("accessField").value.trim(),
+      secretKey: $("secretField").value.trim(),
+    };
+    const state = await api("jlcSave", { credentials });
+    jlcState(state);
+    closeDialog();
+    toast("已加密保存。使用查元件或重新验证商城来测试权限。");
+  });
+});
+$("modal").addEventListener("close", () => {
+  if ($("secretField")) $("mb").replaceChildren();
+});
+on("jlcVerify", async () => {
+  const st = await api("jlcVerify");
+  jlcState(st);
+  toast(st.matched ? "商城已连接，查到 C84681" : st.message);
+});
+async function readSmt(code) {
+  let item;
+  try {
+    item = await api("smtInfo", { code });
+  } finally {
+    jlcState(await api("jlcStatus"));
+  }
+  modal(
+    "嘉立创 SMT · " + item.code,
+    `<h3>${e(item.brand)}　${e(item.mpn)}</h3><p>${e(item.pkg)} · 贴片库存 ${item.stock == null ? "待核" : item.stock.toLocaleString("zh-CN")}</p>
+ <div class="tip">以下为 SMT 贴片参考价，不计入商城零售比价或 BOM 采购小计。</div>
+ ${item.tiers.map((t) => `<div class="apiLine"><span>${t.start}${t.end === -1 ? " 件起" : " – " + t.end + " 件"}</span><b>¥${e(t.unit)} / 件</b></div>`).join("") || "<p>接口未返回阶梯价。</p>"}`,
+  );
+}
+on("checkSmt", () => readSmt($("smtCode").value.trim()));
+function showSelection() {
+  if (!selection || job) return;
+  $("query").value = selection.title;
+  all("#sites input").forEach((el) => {
+    if (selection.items.some((o) => o.site === el.value)) el.checked = true;
+  });
+  showingDemo = false;
+  shopResult = selection;
+  $("options").hidden = true;
+  $("refine").setAttribute("aria-expanded", "false");
+  renderShop();
+}
+on("mySelection", showSelection);
+function lipGuide() {
+  const original = $("need").value;
+  modal(
+    "想要哪种唇膏？",
+    `<p>选最在意的效果和预算，我会按单件价格、显色和使用场景筛选。</p>
+ <div class="fields">
+ <label>主要需求<select id="lipUse"><option>润色和保湿兼顾</option><option>无色保湿，日常打底</option><option>夜间厚涂保湿</option><option>户外防晒，核对 SPF 标注</option></select></label>
+ <label>单支预算（元）<input id="lipMax" type="number" min="0.01" step=".01" max="1000000" placeholder="不限" value="${e($("budget").value)}"></label>
+ <label>色调偏好<select id="lipColor"><option>不限色调</option><option>自然粉调</option><option>暖橘色调</option><option>豆沙红</option><option>无色</option></select></label>
+ <label>肤感偏好<select id="lipFeel"><option>不限肤感</option><option>清爽不黏</option><option>偏滋润，接受油亮</option><option>不要香味和凉感</option></select></label>
+ <label class="wide">其他要求<input id="lipMore" maxlength="95" placeholder="例如 想要膏棒、不想要唇油" value="${e(original)}"></label>
+ </div><div class="flex actions"><button class="ghost" id="lipSkip">直接查</button><button class="primary" id="lipApply">按需求比价</button></div>`,
+  );
+  on("lipSkip", async () => {
+    closeDialog();
+    await shopSearch(false);
+  });
+  on("lipApply", async () => {
+    if (!$("lipMax").validity.valid) throw Error("请填写有效的预算");
+    const use = $("lipUse").value,
+      color = $("lipColor").value;
+    if (
+      (use.startsWith("润色") && color === "无色") ||
+      (use.startsWith("无色") && !["无色", "不限色调"].includes(color))
+    )
+      throw Error("请确认是否需要润色");
+    $("budget").value = $("lipMax").value;
+    $("need").value = [
+      use,
+      color,
+      $("lipFeel").value,
+      $("lipMore").value,
+      "单支购买，核对优惠门槛和运费",
+    ]
+      .filter(Boolean)
+      .join("，");
+    closeDialog();
+    await shopSearch(false);
+  });
+}
+function savedChoice(o) {
+  return `<section class="pick"><div class="lead"><div class="leadname"><span>优先看这款</span>${e(o.title)}</div>
+ <div class="headline"><strong><i>¥</i>${amount(o.amount).slice(1)}</strong><b>${e(label(o.site))}参考价</b></div>
+ <div class="leadnote">${e(o.day)} · ${e(o.spec)} · 当前到手价待确认</div></div>
+ <div class="mainAction">${buyButton(o, true)}<small>先确认规格、运费与实付金额</small></div></section>`;
+}
+
 let showingDemo = false,
   quantity = 1,
   shippingByOffer = new WeakMap(),
@@ -811,7 +942,9 @@ async function shopSearch(refresh) {
     mode: "shop",
     q,
     need,
-    sites: checked("sites"),
+    sites: checked("sites").filter(
+      (s) => !(/唇膏|口红|润唇|唇油/.test(q) && ["ic", "lc"].includes(s)),
+    ),
     inputs: offers.filter((o) => o.associated === q),
     deep: $("deep").checked,
     refresh,
@@ -822,7 +955,16 @@ async function shopSearch(refresh) {
   $("refine").setAttribute("aria-expanded", "false");
   renderShop();
 }
-on("go", () => shopSearch(false));
+on("go", () => {
+  if (
+    !job &&
+    /唇膏|唇油|口红|润唇/.test($("query").value) &&
+    !$("need").value.trim() &&
+    !$("query").value.includes("://")
+  )
+    return lipGuide();
+  return shopSearch(false);
+});
 $("query").onkeydown = (ev) => {
   if (ev.key === "Enter" && !ev.isComposing) $("go").click();
 };
@@ -962,7 +1104,7 @@ function quoteRow(o, r, budget, comparable) {
   return `<article class="comparison ${gap === 0 ? "lowest" : ""}">
     <div class="vendor"><span class="shopmark mark-${e(o.site)}">${e(label(o.site)[0])}</span><div><strong>${e(label(o.site))}</strong>${showingDemo ? "" : `<small>${e(o.title)}${o.spec ? " · " + e(o.spec) : ""}</small>`}</div></div>
     <div class="quote"><b class="${o.amount ? "" : "pendingPrice"}">${display}</b>${o.amount ? `<small>${e(info)}</small>` : ""}</div>
-    <span class="gap">${!o.amount && o.fit !== "排除" ? `<button class="link addPrice" data-edit="${i}">＋ 补标价</button>` : e(delta)}</span>
+    <span class="gap">${o.kind === "reference" && o.day ? e(o.day) : !o.amount && o.fit !== "排除" ? `<button class="link addPrice" data-edit="${i}">＋ 补标价</button>` : e(delta)}</span>
     <div class="rowBtns"><button class="link" aria-controls="info-${i}" aria-expanded="false" data-info="${i}">明细</button>${buyButton(o)}</div>
     <div id="info-${i}" class="expandRow" hidden>${offerDetails(o)}</div></article>`;
 }
@@ -1027,16 +1169,26 @@ function renderShop() {
   const budget = showingDemo ? null : cents($("budget").value),
     sort = showingDemo ? "total" : $("sort").value;
   const r = pricing.rank(list, budget, sort);
-  const more = r.sorted.slice(r.count);
+  const more = res?.saved && !r.pick ? list : r.sorted.slice(r.count);
+  const choice =
+    res?.saved &&
+    !r.pick &&
+    list.find(
+      (o) => o.preferred && o.amount && (!budget || o.amount <= budget),
+    );
   const title = showingDemo
     ? demoTitle
     : $("query").value.trim() || r.pick?.title || list[0]?.title || "搜索结果";
   const desc = showingDemo
     ? `<span class="sampleLabel">示例 · ${e(demoItems[0].day)} 非实时</span>`
-    : res
-      ? jobInfo(res) +
-        (res.extraSource ? "<small> + " + e(res.extraSource) + "</small>" : "")
-      : "";
+    : res?.saved
+      ? `<small>${e(res.checked)} · 已保存的选购记录，价格非实时</small>`
+      : res
+        ? jobInfo(res) +
+          (res.extraSource
+            ? "<small> + " + e(res.extraSource) + "</small>"
+            : "")
+        : "";
   const info = showingDemo
     ? `<span class="partSpec">SOP-16 · USB 转串口芯片</span>`
     : "";
@@ -1059,9 +1211,15 @@ function renderShop() {
   const demoNote = showingDemo
     ? `<details class="minor"><summary>为什么可以比这两家？</summary><p>两家商品页都标注了沁恒 CH340C、SOP-16 封装，支持 1 件起购。本例比较裸芯片，排除了模块和其他后缀型号。数量改变时先按阶梯单价乘件数，再将总额四舍五入到分。示例未计入需要满足门槛的优惠。</p></details>`
     : "";
-  const fallback = `<details class="minor"><summary>去其他平台搜索同款</summary><div class="chips">${checked(
+  const lip = /唇膏|口红|润唇|唇油/.test($("query").value) && !showingDemo;
+  const fallback = `<details class="minor" ${res?.saved ? "open" : ""}><summary>去其他平台搜索同款</summary>${res?.saved ? "<small>以下为搜索入口，尚未核实同款单支到手价。</small>" : ""}<div class="chips">${checked(
     "sites",
   )
+    .filter(
+      (s) =>
+        !(lip && ["ic", "lc"].includes(s)) &&
+        (!res?.saved || !list.some((o) => o.site === s)),
+    )
     .map(
       (s) =>
         `<button class="ghost" data-visit="${s}">${e(label(s))} ↗</button>`,
@@ -1073,14 +1231,14 @@ function renderShop() {
   $("demo").textContent = showingDemo ? "返回比价" : "看示例";
   $("results").innerHTML =
     list.length || res
-      ? `${titleRow}${outcome(r)}
+      ? `${titleRow}${choice ? savedChoice(choice) : outcome(r)}${res?.saved ? aiNote : ""}
     <div class="market box">
-    <div class="marketTitle"><h2>平台比价</h2>${r.count ? `<span>${new Set(r.candidates.map((x) => x.site)).size} 家有价</span>` : ""}${editable.length ? `<button class="feeAction" id="shopFees">${withFees ? "修改运费" : "试算运费"}</button>` : ""}</div>
+    <div class="marketTitle"><h2>${res?.saved ? "候选商品" : "平台比价"}</h2>${r.count ? `<span>${new Set(r.candidates.map((x) => x.site)).size} 家有价</span>` : ""}${editable.length ? `<button class="feeAction" id="shopFees">${withFees ? "修改运费" : "试算运费"}</button>` : ""}</div>
     ${r.count ? `<div class="colNames"><span>平台</span><span>${r.normalized ? "单位价" : delivered(r.pick) ? "含运费总价" : "商品小计"}</span><span>${r.next ? "与最低价差" : "价差"}</span><span>购买入口</span></div>${r.candidates.map((o) => quoteRow(o, r, budget, true)).join("")}` : ""}
     ${hint ? `<div class="freightTip">${hint}</div>` : ""}
-    ${more.length ? `<div class="otherTitle">${r.pick ? "其他报价 · 单独核对" : "待核对的商品"}</div>${more.map((o) => quoteRow(o, r, budget, false)).join("")}` : ""}
+    ${more.length ? `<div class="otherTitle">${r.pick ? "其他报价 · 单独核对" : res?.saved ? "页面参考价 · 点击明细核对来源" : "待核对的商品"}</div>${more.map((o) => quoteRow(o, r, budget, false)).join("")}` : ""}
     ${list.length ? "" : "<p class='pad'>所选平台没有匹配商品，试试调整筛选条件。</p>"}</div>
-    ${aiNote}${demoNote}${fallback}`
+    ${res?.saved ? "" : aiNote}${demoNote}${fallback}`
       : `<div class="empty"><h3>${job === "shop" ? "正在核对商品与价格" : "输入商品，查看哪家更便宜"}</h3><p>${job === "shop" ? "查到的链接会先出现在上方。" : "支持比较商品价、运费和已确认的优惠。"}</p></div>${$("query").value.trim() ? fallback : ""}`;
   if ($("qty"))
     $("qty").onchange = () => {
@@ -1108,7 +1266,7 @@ function renderShop() {
   bind("[data-visit]", async (el) => {
     const q = showingDemo
       ? demoTitle + " SOP-16"
-      : $("query").value.trim() || list[0]?.title;
+      : choice?.title || $("query").value.trim() || list[0]?.title;
     if (!q) throw Error("请先输入商品名");
     await openShop(el.dataset.visit, "search", { q });
   });
@@ -1144,7 +1302,7 @@ function manual(o = {}) {
   modal(
     "录入报价与优惠",
     `<div class="fields"><label class="wide">商品名<input id="mTitle" maxlength="100" value="${e(o.title || $("query").value)}"></label><label>平台<select id="mSite">${siteOptions(o.site || "jd")}</select></label><label>型号与规格<input id="mSpec" value="${e(o.spec || "")}" maxlength="80"></label><label class="wide">商品详情页（可选）<input id="mUrl" value="${e(o.url || "")}" placeholder="https://…"></label>
- <label>金额口径<select id="mKind"><option value="confirmed">结算页实付总额，已含运费与优惠</option><option value="listed">仅商品金额，不含运费</option><option value="estimate">用标价试算运费与优惠</option></select></label><label>金额（元）<input type="number" min="0.01" step=".01" id="mPrice" value="${o.amount ? o.amount / 100 : ""}"></label>
+ <label>金额口径<select id="mKind"><option value="confirmed">结算页实付总额，已含运费与优惠</option><option value="listed">仅商品金额，不含运费</option><option value="estimate">用标价试算运费与优惠</option></select></label><label>金额（元）<input type="number" min="0.01" step=".01" id="mPrice" value="${o.amount && o.kind !== "reference" && !o.aged ? o.amount / 100 : ""}"></label>
  <label>整单净含量或件数<input id="mSize" type="number" min="0" placeholder="可选" value="${e(o.size || "")}"></label><label>单位<select id="mUnit">${Object.entries(
    {
      piece: "件",
@@ -1370,6 +1528,9 @@ async function init() {
   platforms = d.sites;
   permits = d.permits;
   sample = d.sample;
+  selection = d.selection;
+  $("mySelection").hidden = !selection;
+  jlcState(d.jlc);
   $("sample").hidden = !sample;
   $("connection").textContent = d.error
     ? "Codex 未连接"
@@ -1384,7 +1545,8 @@ async function init() {
     "已检测到 ChatGPT 登录。工具调用本机 Codex 的 gpt-6.3-astra，使用账号额度，不回退到 API Key。";
   $("sites").innerHTML = boxes(Object.keys(platforms), Object.keys(platforms));
   accounts();
-  showDemo();
+  if (d.showSelection && selection) showSelection();
+  else showDemo();
   if (sample) loadBoard(sample);
   else renderBoard();
   if (token) {

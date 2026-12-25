@@ -103,6 +103,7 @@
             ><button class="ghost right" id="scan" hidden>读取授权平台</button>
           </div>
           <div class="chips" id="sites"></div>
+          <button id="mySelection" class="link" hidden>打开本机选购记录</button>
           <div class="flex criteria">
             <input
               id="need"
@@ -132,6 +133,34 @@
         <div class="flex rowtitle">
           <h1>平台账号</h1>
           <span class="badge">仅本机</span>
+        </div>
+        <div class="box pad" id="jlcAccount">
+          <div class="flex">
+            <h3>嘉立创开放平台</h3>
+            <span id="bound" class="badge">未绑定</span
+            ><button id="jlcReplace" class="link right">绑定应用</button>
+          </div>
+          <div class="apiLine">
+            <div><b>SMT 贴片元件</b><small id="smtState"></small></div>
+            <div class="flex">
+              <input
+                aria-label="立创元件编号"
+                id="smtCode"
+                maxlength="13"
+                value="C84681"
+              /><button id="checkSmt" class="primary">查元件</button>
+            </div>
+          </div>
+          <div class="apiLine">
+            <div>
+              <b>立创商城 · 元器件与 MRO</b><small id="jlcState"></small>
+            </div>
+            <button id="jlcVerify" class="ghost">重新验证商城</button>
+          </div>
+          <small
+            >只读查询。SMT
+            报价独立展示，商城开通后可按立创编号查库存和阶梯价。</small
+          >
         </div>
         <div class="box pad">
           <h3>在专用浏览器里登录</h3>

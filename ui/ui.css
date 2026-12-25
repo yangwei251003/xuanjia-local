@@ -1468,3 +1468,53 @@ header:has(.on[data-tab="shop"]) .wrap {
     transition: none;
   }
 }
+
+.apiLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 15px 0;
+  border-top: 1px solid var(--line);
+}
+.apiLine small {
+  display: block;
+  line-height: 1.6;
+  margin-top: 5px;
+}
+#jlcAccount > .flex {
+  margin-bottom: 14px;
+}
+#smtCode {
+  width: 128px;
+}
+#jlcState.hold {
+  color: #965600;
+}
+#jlcAccount {
+  margin-bottom: 12px;
+}
+#lipApply,
+#lipSkip {
+  min-height: 44px;
+}
+#jlcReplace {
+  padding: 8px;
+}
+.pick + .advice {
+  margin-bottom: 6px;
+}
+@media (max-width: 620px) {
+  .leadname {
+    font-size: 16px;
+    flex-wrap: wrap;
+  }
+  .leadname span {
+    white-space: nowrap;
+  }
+  .apiLine .flex {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

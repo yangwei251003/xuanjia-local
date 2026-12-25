@@ -20,3 +20,7 @@ __pycache__/
 .pytest_cache/
 node_modules/
 交付/
+*.dpapi
+*.status
+jlc-keys*
+selection.json
